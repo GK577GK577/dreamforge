@@ -6,7 +6,6 @@ from dreamforge import train
 
 def run(monkeypatch, tmp_path, name, frames):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.chdir(tmp_path)
     argv = f"train --name {name} --frames {frames} --prefill 160 --batch 4 --length 8 --eval-every 200".split()
     monkeypatch.setattr(sys, "argv", argv)
     real = train.Replay  # size the buffer for the longer run so both share one replay
@@ -14,7 +13,7 @@ def run(monkeypatch, tmp_path, name, frames):
     monkeypatch.setattr(train, "evaluate", lambda act, n, seed: (torch.zeros(1), torch.zeros(1)))
     train.main()
     monkeypatch.undo()
-    return torch.load(f"runs/{name}/model.pt", weights_only=True)
+    return torch.load(tmp_path / "runs" / name / "model.pt", weights_only=True)
 
 
 def test_resume_is_exact(tmp_path, monkeypatch):

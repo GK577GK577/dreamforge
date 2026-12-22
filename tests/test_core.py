@@ -6,7 +6,7 @@ from dreamforge.model import ActorCritic, Config, TwoHot, WorldModel, lambda_ret
 from dreamforge.replay import Replay
 from dreamforge.train import evaluate
 
-SMALL = Config(deter=32, groups=4, classes=4, hidden=32, depth=4, horizon=4)
+SMALL = Config(channels=8, groups=2, classes=4, hidden=32, depth=4, horizon=4, overshoot=2)
 
 
 def place(env, star, y=SHIP_Y - 2):
@@ -94,7 +94,7 @@ def batch(T=6, B=3):
 def test_every_world_model_parameter_learns():
     # Free bits legitimately silence the prior while KL < 1 nat, so disable them here.
     wm = WorldModel(replace(SMALL, free_bits=0.0))
-    torch.nn.init.normal_(wm.reward[-1].weight)  # zero-initialised output blocks upstream gradients
+    torch.nn.init.normal_(wm.reward.mlp[-1].weight)  # zero-initialised output blocks upstream gradients
     wm.loss(batch())[0].backward()
     assert all(p.grad is not None and p.grad.abs().sum() > 0 for p in wm.parameters())
 
@@ -105,12 +105,12 @@ def test_actor_loss_never_touches_world_model():
     ac.loss(wm, h, z)[0].backward()
     assert all(p.grad is None for p in wm.parameters())
     assert all(p.grad is None for p in ac.slow.parameters())
-    assert ac.critic[-1].weight.grad.abs().sum() > 0
+    assert ac.critic.mlp[-1].weight.grad.abs().sum() > 0
 
 
 def test_first_flag_erases_history():
     wm = WorldModel(SMALL).eval()
     emb, first = wm.embed(batch(1, 2)["obs"][0]), torch.ones(2, dtype=torch.bool)
     a = wm.observe_step(*wm.initial(2), torch.zeros(2, dtype=torch.long), emb, first)
-    b = wm.observe_step(torch.randn(2, 32), torch.randn(2, 16), torch.ones(2, dtype=torch.long), emb, first)
+    b = wm.observe_step(torch.randn(2, SMALL.deter), torch.randn(2, SMALL.stoch), torch.ones(2, dtype=torch.long), emb, first)
     assert torch.allclose(a[0], b[0]) and torch.allclose(a[2], b[2])

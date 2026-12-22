@@ -91,6 +91,7 @@ def main():
     rng, actor = np.random.default_rng(a.seed), DreamPolicy(wm, ac, a.envs)
     tr, start = env.reset(), time.time()
     buf.add(np.zeros(a.envs, int), tr)
+    alogs = {}
     first_step, ckpt = 1, out / "resume.pt"
     if ckpt.exists():  # our own file: it holds NumPy and environment objects, so needs full unpickling
         k = torch.load(ckpt, weights_only=False)
@@ -122,6 +123,8 @@ def main():
             loss.backward()
             torch.nn.utils.clip_grad_norm_(wm.parameters(), 100.0)
             wopt.step()
+            if step % c.ac_every:
+                continue
             i = torch.randperm(a.batch * a.length)[:c.starts]
             aloss, alogs = ac.loss(wm, h.flatten(0, 1)[i], z.flatten(0, 1)[i])
             aopt.zero_grad(set_to_none=True)

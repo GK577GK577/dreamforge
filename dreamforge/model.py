@@ -20,9 +20,11 @@ class Config:
     starts: int = 192  # imagined rollouts per update, subsampled from the replay batch
     gamma: float = 0.98
     lam: float = 0.95
-    entropy: float = 1e-3
-    model_lr: float = 4e-4
-    ac_lr: float = 1e-4
+    entropy: float = 3e-3
+    model_lr: float = 1e-3
+    ac_lr: float = 2e-4
+    ac_every: int = 2  # world-model updates per actor-critic update
+    salience: float = 10.0  # extra reconstruction weight for pixels that differ from the average frame
     memory: bool = True  # ablation: False removes the recurrent state
 
     @property
@@ -148,7 +150,11 @@ class WorldModel(nn.Module):
 
         kl = lambda p, q: (p.exp() * (p - q)).sum((-1, -2))
         dyn, rep = kl(post.detach(), prior), kl(post, prior.detach())
-        recon = (self.decode(feat) - b["obs"].float() / 255).square().sum((-1, -2, -3))
+        obs = b["obs"].float() / 255
+        # Small moving objects cover ~1% of the image, so plain MSE is content to erase them.
+        # Up-weight whatever departs from the average frame; this needs no knowledge of the game.
+        weight = 1 + self.c.salience * (obs - obs.mean((0, 1))).abs().amax(-1, keepdim=True)
+        recon = (weight * (self.decode(feat) - obs).square()).sum((-1, -2, -3))
         rew = self.twohot.loss(self.reward(feat), b["reward"])
         cont = F.binary_cross_entropy_with_logits(self.cont(feat).squeeze(-1), (~b["terminal"]).float(), reduction="none")
         fb = self.c.free_bits

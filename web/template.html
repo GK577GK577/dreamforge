@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DreamForge world model</title>
+<meta name="claude:search" content="Interactive demo of a neural world model that learned a small falling-stars arcade game from pixels. Two screens sit side by side, the real game in daylight and the network's dream at night. Close its eyes to see it imagine the game, or steer the dream yourself with the arrow keys. Also known as a DreamerV3-style agent or playable neural simulator.">
+<link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--day:#ffd166;--dayink:#2b1d00;--night:#1d1e4b;--nightink:#eceaff;--hot:#ff5d5d}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--night);color:var(--nightink);font:16px/1.55 "Familjen Grotesk",system-ui,sans-serif;overflow-x:clip}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;margin:0 0 10px;letter-spacing:-.02em}
+h2{font-size:clamp(26px,3.4vw,36px);line-height:1.1;margin:0 0 12px;letter-spacing:-.01em}
+p{margin:0 0 12px;max-width:66ch}
+.pad{padding:clamp(24px,4vw,52px) max(16px,calc((100vw - 1180px)/2))}
+header{background:#fff;color:#17172e}
+#stage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.side{padding:20px clamp(10px,3vw,40px) 24px;display:grid;justify-items:center;gap:10px}
+#real{background:var(--day);color:var(--dayink)}
+.side h2{font-size:clamp(18px,2.4vw,26px);margin:0}
+.side p{margin:0;text-align:center;min-height:3.1em}
+.screen{position:relative;width:min(100%,420px);aspect-ratio:1}
+canvas{width:100%;height:100%;display:block;image-rendering:pixelated;border-radius:10px;background:#080a20}
+#dream canvas{box-shadow:0 0 0 4px #6d6ff0}
+#real canvas{box-shadow:0 0 0 4px var(--dayink)}
+.veil{position:absolute;inset:0;display:grid;place-items:center;border-radius:10px;background:#080a20cc;color:#fff;font-weight:700;font-size:20px;text-align:center}
+.veil[hidden]{display:none}
+.score{font-size:30px;font-weight:700;line-height:1}
+#panel{background:#12133a;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:center;padding:16px}
+button{font:inherit;font-weight:700;min-height:46px;padding:0 18px;border:2px solid #8d8ff5;border-radius:99px;background:transparent;color:#fff;cursor:pointer;touch-action:manipulation}
+button[aria-pressed=true],#eyes{background:#fff;color:#12133a;border-color:#fff}
+#eyes.shut{background:var(--hot);border-color:var(--hot);color:#2a0000}
+button:focus-visible{outline:3px solid var(--day);outline-offset:3px}
+#pad{display:none;gap:12px}#pad.on{display:flex}#pad button{width:84px;font-size:22px}
+#mind{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;max-width:760px;width:100%}
+#mind div{font-size:14px}#mind b{display:block;height:8px;border-radius:4px;background:#34366f;margin-top:6px;overflow:hidden}
+#mind i{display:block;height:100%;background:#a9abff;width:0}
+@media(max-width:520px){#mind{grid-template-columns:repeat(2,minmax(0,1fr))}.side p{font-size:14px}}
+/*RESULTSCSS*/
+</style></head><body>
+<header class="pad"><h1>A neural network that dreams a video game</h1>
+<p>It watched an arcade game as raw pixels, built its own simulator of it, and learned to play inside that simulator. Close its eyes and the right-hand screen is pure imagination: no game code is running there.</p></header>
+<main>
+<div id="stage">
+<section class="side" id="real"><h2>The real game</h2><div class="screen"><canvas id="cr" width="32" height="32" aria-label="Real game screen"></canvas><div class="veil" id="vr" hidden></div></div><div class="score" id="sr">0</div><p>Ordinary game code. Catch yellow, dodge red.</p></section>
+<section class="side" id="dream"><h2>The network's mind</h2><div class="screen"><canvas id="cd" width="32" height="32" aria-label="Screen imagined by the network"></canvas><div class="veil" id="vd" hidden></div></div><div class="score" id="sd">0</div><p id="note"></p></section>
+</div>
+<div id="panel">
+<button id="eyes"></button><button id="agent" aria-pressed="true">Agent steers</button><button id="you" aria-pressed="false">I steer</button><button id="again">Restart</button>
+<div id="pad"><button id="left" aria-label="Move left">←</button><button id="right" aria-label="Move right">→</button></div>
+<div id="mind"><div>Wants left<b><i id="m1"></i></b></div><div>Wants to stay<b><i id="m0"></i></b></div><div>Wants right<b><i id="m2"></i></b></div><div>Expected score ahead <span id="mvt"></span><b><i id="mv"></i></b></div></div>
+</div>
+<!--RESULTS-->
+</main>
+<script>/*ENGINE*/</script>
+<script>{
+const $=i=>document.getElementById(i),raw=Uint8Array.from(atob("/*WEIGHTS*/"),c=>c.charCodeAt(0));
+const M=new DreamForge.Model(/*MANIFEST*/null,raw.buffer),G=new DreamForge.Starfall();
+let s,a,open=true,mine=false,held=0,sr,sd,blind,hold=0,realOver;
+const draw=(c,f)=>{const x=c.getContext('2d'),d=x.createImageData(32,32);for(let i=0;i<1024;i++){d.data.set(f.subarray(i*3,i*3+3),i*4);d.data[i*4+3]=255}x.putImageData(d,0,0)};
+const veil=(e,t)=>{e.hidden=!t;e.textContent=t||''};
+function show(){
+  const f=M.feat(s),p=M.policy(f),v=M.value(f);
+  draw($('cr'),G.render());draw($('cd'),M.decode(f));
+  $('sr').textContent=sr;$('sd').textContent=sd;
+  p.forEach((q,i)=>$('m'+i).style.width=q*100+'%');
+  $('mv').style.width=Math.max(0,Math.min(100,v*20))+'%';$('mvt').textContent=v.toFixed(1);
+  $('note').textContent=open?'Eyes open: it sees each frame and redraws it from memory.':`Eyes closed for ${blind} steps. It only knows which way the ship is steered.`;
+  a=mine?held:Math.random()<p[0]?0:Math.random()<p[1]/(p[1]+p[2])?1:2;
+}
+function start(){const f=G.reset();s=M.observe(M.initial(),0,f);sr=sd=blind=hold=0;realOver=false;veil($('vr'));veil($('vd'));show()}
+function tick(){
+  if(hold){if(!--hold)start();return}
+  if(!realOver){sr+=G.step(a);if(G.over){realOver=true;veil($('vr'),G.lives?'Time up':'Game over')}}
+  if(open){s=M.observe(s,a,G.render())}else{s=M.imagine(s,a);blind++}
+  const f=M.feat(s);sd+=Math.round(M.reward(f));
+  const dead=M.cont(f)<.5;show();
+  if(open?realOver:dead||blind>=600){if(!open)veil($('vd'),dead?'Game over, in the dream':'Time up');hold=18}
+}
+function ui(){$('eyes').textContent=open?'Close its eyes':'Open its eyes';$('eyes').classList.toggle('shut',!open);$('agent').setAttribute('aria-pressed',!mine);$('you').setAttribute('aria-pressed',mine);$('pad').classList.toggle('on',mine)}
+$('eyes').onclick=()=>{open=!open;blind=0;if(open&&(realOver||hold))start();ui()};
+$('agent').onclick=()=>{mine=false;ui()};$('you').onclick=()=>{mine=true;held=0;ui()};$('again').onclick=start;
+const key={ArrowLeft:1,a:1,ArrowRight:2,d:2};
+addEventListener('keydown',e=>{const k=key[e.key];if(k){if(!mine){mine=true;ui()}held=k;e.preventDefault()}});
+addEventListener('keyup',e=>{if(key[e.key]===held)held=0});
+for(const[i,k]of[['left',1],['right',2]]){$(i).onpointerdown=()=>held=k;for(const e of['pointerup','pointerleave','pointercancel'])$(i).addEventListener(e,()=>held=0)}
+ui();start();setInterval(()=>{if(!document.hidden)tick()},90);
+/*RESULTSJS*/
+}</script></body></html>

@@ -1,4 +1,8 @@
-"""World model (RSSM) and actor-critic, following DreamerV3 at laptop scale."""
+"""World model and actor-critic: DreamerV3's recipe with a *spatial* recurrent state.
+
+DreamerV3 keeps its memory in one flat vector, so "things fall" must be relearnt for every screen
+position. Here memory is an 8x8 grid updated by a convolutional GRU, so motion rules are shared
+across space. States still travel as flat vectors, so the rest of the code is layout-agnostic."""
 from dataclasses import dataclass
 import torch
 import torch.nn as nn
@@ -8,16 +12,17 @@ from .env import ACTIONS
 
 @dataclass
 class Config:
-    deter: int = 256
-    groups: int = 16
-    classes: int = 16
+    grid: int = 8
+    channels: int = 32  # recurrent channels per cell
+    groups: int = 3  # categorical variables per cell
+    classes: int = 8
     hidden: int = 256
-    depth: int = 16
+    depth: int = 24
     bins: int = 41
     unimix: float = 0.01
     free_bits: float = 1.0
-    horizon: int = 15
-    starts: int = 192  # imagined rollouts per update, subsampled from the replay batch
+    horizon: int = 12
+    starts: int = 96  # imagined rollouts per update, subsampled from the replay batch
     gamma: float = 0.98
     lam: float = 0.95
     entropy: float = 3e-3
@@ -25,11 +30,26 @@ class Config:
     ac_lr: float = 2e-4
     ac_every: int = 2  # world-model updates per actor-critic update
     salience: float = 10.0  # extra reconstruction weight for pixels that differ from the average frame
+    overshoot: int = 4  # length of the dreamed rollouts the world model itself is graded on (0 disables)
+    over_starts: int = 64
+    over_scale: float = 10.0  # weight of reward and termination accuracy inside those rollouts
     memory: bool = True  # ablation: False removes the recurrent state
 
     @property
-    def stoch(self):
+    def cells(self):
+        return self.grid ** 2
+
+    @property
+    def deter(self):
+        return self.channels * self.cells
+
+    @property
+    def zdim(self):
         return self.groups * self.classes
+
+    @property
+    def stoch(self):
+        return self.zdim * self.cells
 
     @property
     def feat(self):
@@ -76,31 +96,62 @@ def mlp(i, o, h, layers=1, zero=False):
     return nn.Sequential(*mods, out)
 
 
+class CellNorm(nn.LayerNorm):
+    """LayerNorm over channels, separately in each grid cell."""
+
+    def forward(self, x):
+        return super().forward(x.movedim(1, -1)).movedim(-1, 1)
+
+
+def conv(i, o, k=3):
+    return nn.Sequential(nn.Conv2d(i, o, k, padding=k // 2, bias=False), CellNorm(o), nn.SiLU())
+
+
+class Head(nn.Module):
+    """Squeeze each cell to a few channels, then an MLP over the whole grid."""
+
+    def __init__(self, c, out, layers=1, zero=False, squeeze=16):
+        super().__init__()
+        self.c = c
+        self.squeeze = conv(c.channels + c.zdim, squeeze, 1)
+        self.mlp = mlp(squeeze * c.cells, out, c.hidden, layers, zero)
+
+    def forward(self, feat):
+        x = self.squeeze(to_grid(self.c, feat.flatten(0, -2)))
+        return self.mlp(x.flatten(1)).unflatten(0, feat.shape[:-1])
+
+
+def to_grid(c, feat):
+    """Flat [h, z] vectors -> (N, channels + zdim, grid, grid)."""
+    h, z = feat.split([c.deter, c.stoch], -1)
+    return torch.cat([h.unflatten(-1, (c.channels, c.grid, c.grid)),
+                      z.unflatten(-1, (c.grid, c.grid, c.zdim)).movedim(-1, 1)], 1)
+
+
 class WorldModel(nn.Module):
     def __init__(self, c: Config):
         super().__init__()
-        self.c, d = c, c.depth
-        self.enc = nn.Sequential(
-            nn.Conv2d(3, d, 4, 2, 1), nn.SiLU(), nn.Conv2d(d, 2 * d, 4, 2, 1), nn.SiLU(),
-            nn.Conv2d(2 * d, 4 * d, 4, 2, 1), nn.SiLU(), nn.Flatten())
-        self.inp = nn.Sequential(nn.Linear(c.stoch + ACTIONS, c.hidden, bias=False), nn.LayerNorm(c.hidden), nn.SiLU())
-        self.gru = nn.Linear(c.hidden + c.deter, 3 * c.deter, bias=False)
-        self.gru_norm = nn.LayerNorm(3 * c.deter)
-        self.prior = mlp(c.deter, c.stoch, c.hidden)
-        self.post = mlp(c.deter + 64 * d, c.stoch, c.hidden)
-        self.dec_in = nn.Linear(c.feat, 64 * d)
+        self.c, d, ch = c, c.depth, c.channels
+        self.enc = nn.Sequential(nn.Conv2d(3, d, 4, 2, 1), nn.SiLU(), nn.Conv2d(d, ch, 4, 2, 1), nn.SiLU())
+        self.inp = conv(ch + c.zdim + ACTIONS, ch)
+        self.context = nn.Linear(ch, ch)  # lets distant cells interact, e.g. a hit removing a life icon
+        self.gru = nn.Conv2d(2 * ch, 3 * ch, 3, padding=1, bias=False)
+        self.gru_norm = CellNorm(3 * ch)
+        self.prior = nn.Sequential(conv(ch, ch, 1), nn.Conv2d(ch, c.zdim, 1))
+        self.post = nn.Sequential(conv(2 * ch, ch, 1), nn.Conv2d(ch, c.zdim, 1))
         self.dec = nn.Sequential(
-            nn.SiLU(), nn.ConvTranspose2d(4 * d, 2 * d, 4, 2, 1), nn.SiLU(),
-            nn.ConvTranspose2d(2 * d, d, 4, 2, 1), nn.SiLU(), nn.ConvTranspose2d(d, 3, 4, 2, 1))
-        self.reward = mlp(c.feat, c.bins, c.hidden, zero=True)
-        self.cont = mlp(c.feat, 1, c.hidden)
+            nn.Conv2d(ch + c.zdim, ch, 1), nn.SiLU(), nn.ConvTranspose2d(ch, d, 4, 2, 1), nn.SiLU(),
+            nn.ConvTranspose2d(d, 3, 4, 2, 1))
+        self.reward = Head(c, c.bins, zero=True)
+        self.cont = Head(c, 1)
         self.twohot = TwoHot(c.bins)
 
     def initial(self, n):
         return torch.zeros(n, self.c.deter), torch.zeros(n, self.c.stoch)
 
     def logits(self, x):
-        p = x.unflatten(-1, (self.c.groups, self.c.classes)).softmax(-1)
+        """(N, zdim, grid, grid) -> log-probabilities (N, cells * groups, classes)."""
+        p = x.flatten(2).mT.reshape(len(x), -1, self.c.classes).softmax(-1)
         return ((1 - self.c.unimix) * p + self.c.unimix / self.c.classes).log()
 
     @staticmethod
@@ -111,10 +162,20 @@ class WorldModel(nn.Module):
         return (hard + p - p.detach()).flatten(-2)
 
     def recur(self, h, z, action):
-        x = self.inp(torch.cat([z, F.one_hot(action, ACTIONS).float()], -1))
-        r, n, u = self.gru_norm(self.gru(torch.cat([x, h], -1))).chunk(3, -1)
+        g = self.c.grid
+        a = F.one_hot(action, ACTIONS).float()[..., None, None].expand(-1, -1, g, g)
+        x = self.inp(torch.cat([to_grid(self.c, torch.cat([h, z], -1)), a], 1))
+        x = x + self.context(x.amax((-1, -2)))[..., None, None]
+        h = h.unflatten(-1, (-1, g, g))
+        r, n, u = self.gru_norm(self.gru(torch.cat([x, h], 1))).chunk(3, 1)
         u = torch.sigmoid(u - 1)
-        return u * torch.tanh(torch.sigmoid(r) * n) + (1 - u) * h
+        return (u * torch.tanh(torch.sigmoid(r) * n) + (1 - u) * h).flatten(1)
+
+    def prior_logits(self, h):
+        return self.logits(self.prior(h.unflatten(-1, (-1, self.c.grid, self.c.grid))))
+
+    def post_logits(self, h, emb):
+        return self.logits(self.post(torch.cat([h.unflatten(-1, (-1, self.c.grid, self.c.grid)), emb], 1)))
 
     def embed(self, obs):
         x = obs.float().div(255).sub(0.5).movedim(-1, -3)
@@ -126,16 +187,15 @@ class WorldModel(nn.Module):
         if not self.c.memory:
             h, z = torch.zeros_like(h), torch.zeros_like(z)
         h = self.recur(h, z, action)
-        post = self.logits(self.post(torch.cat([h, emb], -1)))
+        post = self.post_logits(h, emb)
         return h, self.sample(post), post
 
     def imagine_step(self, h, z, action):
         h = self.recur(h, z, action)
-        return h, self.sample(self.logits(self.prior(h)))
+        return h, self.sample(self.prior_logits(h))
 
     def decode(self, feat):
-        x = self.dec_in(feat.flatten(0, -2)).unflatten(-1, (4 * self.c.depth, 4, 4))
-        return self.dec(x).add(0.5).movedim(-3, -1).unflatten(0, feat.shape[:-1])
+        return self.dec(to_grid(self.c, feat.flatten(0, -2))).add(0.5).movedim(-3, -1).unflatten(0, feat.shape[:-1])
 
     def loss(self, b):
         emb = self.embed(b["obs"])
@@ -145,7 +205,7 @@ class WorldModel(nn.Module):
             h, z, p = self.observe_step(h, z, b["action"][t], emb[t], b["first"][t])
             hs.append(h), zs.append(z), posts.append(p)
         hs, zs, post = torch.stack(hs), torch.stack(zs), torch.stack(posts)
-        prior = self.logits(self.prior(hs))
+        prior = self.prior_logits(hs.flatten(0, 1)).unflatten(0, hs.shape[:2])
         feat = torch.cat([hs, zs], -1)
 
         kl = lambda p, q: (p.exp() * (p - q)).sum((-1, -2))
@@ -159,8 +219,36 @@ class WorldModel(nn.Module):
         cont = F.binary_cross_entropy_with_logits(self.cont(feat).squeeze(-1), (~b["terminal"]).float(), reduction="none")
         fb = self.c.free_bits
         total = (recon + rew + cont + 0.5 * dyn.clamp(min=fb) + 0.1 * rep.clamp(min=fb)).mean()
+        if self.c.overshoot:
+            extra, over_rew = self.overshoot_loss(b, hs, zs, post)
+            total = total + extra
         logs = dict(recon=recon.mean().item(), kl=dyn.mean().item(), reward=rew.mean().item(), cont=cont.mean().item())
+        if self.c.overshoot:
+            logs["dream_reward"] = over_rew
         return total, hs.detach(), zs.detach(), logs
+
+    def overshoot_loss(self, b, hs, zs, post):
+        """Dream several steps along actions that were really taken, then grade the result.
+
+        Without this the reward head may rely on cues present only in posterior states. Here, it
+        spotted meteor hits by a life icon vanishing, which dreams rarely showed, so dreamed
+        meteors were harmless and the agent never learned to avoid them."""
+        c, (T, B) = self.c, b["action"].shape
+        t, e = torch.randint(0, T - c.overshoot, (c.over_starts,)), torch.randint(0, B, (c.over_starts,))
+        h, z, alive = hs[t, e], zs[t, e], torch.ones(c.over_starts)
+        total, rew_sum = 0.0, 0.0
+        for k in range(1, c.overshoot + 1):
+            alive = alive * (~b["first"][t + k, e])  # never dream across an episode boundary
+            h = self.recur(h, z, b["action"][t + k, e])
+            prior = self.prior_logits(h)
+            z = self.sample(prior)
+            target, feat = post[t + k, e].detach(), torch.cat([h, z], -1)
+            kl = (target.exp() * (target - prior)).sum((-1, -2)).clamp(min=c.free_bits)
+            rew = self.twohot.loss(self.reward(feat), b["reward"][t + k, e])
+            cont = F.binary_cross_entropy_with_logits(self.cont(feat).squeeze(-1), (~b["terminal"][t + k, e]).float(), reduction="none")
+            total = total + (alive * (0.5 * kl + c.over_scale * (rew + cont))).mean() / c.overshoot
+            rew_sum += (alive * rew).mean().item() / c.overshoot
+        return total, rew_sum
 
 
 def lambda_returns(reward, cont, value, gamma, lam):
@@ -176,9 +264,9 @@ class ActorCritic(nn.Module):
     def __init__(self, c: Config):
         super().__init__()
         self.c = c
-        self.actor = mlp(c.feat, ACTIONS, c.hidden, 2, zero=True)
-        self.critic = mlp(c.feat, c.bins, c.hidden, 2, zero=True)
-        self.slow = mlp(c.feat, c.bins, c.hidden, 2, zero=True)
+        self.actor = Head(c, ACTIONS, 2, zero=True)
+        self.critic = Head(c, c.bins, 2, zero=True)
+        self.slow = Head(c, c.bins, 2, zero=True)
         self.slow.load_state_dict(self.critic.state_dict())
         self.slow.requires_grad_(False)
         self.register_buffer("scale", torch.tensor(1.0))

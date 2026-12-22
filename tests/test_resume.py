@@ -6,7 +6,7 @@ from dreamforge import train
 
 def run(monkeypatch, tmp_path, name, frames):
     monkeypatch.chdir(tmp_path)
-    argv = f"train --name {name} --frames {frames} --prefill 160 --batch 4 --length 8 --eval-every 200".split()
+    argv = f"train --name {name} --frames {frames} --prefill 160 --batch 4 --length 8 --eval-every 200 --threads 1".split()
     monkeypatch.setattr(sys, "argv", argv)
     real = train.Replay  # size the buffer for the longer run so both share one replay
     monkeypatch.setattr(train, "Replay", lambda steps, n, seed: real(100, n, seed=seed))

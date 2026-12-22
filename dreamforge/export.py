@@ -14,7 +14,7 @@ def pack(path):
         assert np.isfinite(a).all(), k
         tensors.append([k, list(v.shape), off, a.size]), blobs.append(a)
         off += a.size
-    cfg = dict(deter=c.deter, groups=c.groups, classes=c.classes, unimix=c.unimix)
+    cfg = dict(grid=c.grid, channels=c.channels, groups=c.groups, classes=c.classes, unimix=c.unimix)
     return dict(config=cfg, tensors=tensors, params=off), np.concatenate(blobs).tobytes()
 
 

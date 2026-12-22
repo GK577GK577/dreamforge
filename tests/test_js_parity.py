@@ -18,9 +18,9 @@ console.log(JSON.stringify({h:A(h),prior:A(m.prior(h)),post:A(m.posterior(h,i.rg
 @pytest.mark.skipif(not shutil.which("node"), reason="needs Node")
 def test_js_matches_pytorch(tmp_path):
     torch.manual_seed(3)
-    c = Config(deter=64, hidden=64, depth=8)
+    c = Config(channels=16, hidden=64, depth=8)
     wm, ac = WorldModel(c), ActorCritic(c)
-    for m in (wm.reward[-1], ac.actor[-1], ac.critic[-1]):
+    for m in (wm.reward.mlp[-1], ac.actor.mlp[-1], ac.critic.mlp[-1]):
         torch.nn.init.normal_(m.weight, std=0.05)
     for net in (wm, ac):  # compare at the precision that ships
         for p in net.parameters():
@@ -28,14 +28,14 @@ def test_js_matches_pytorch(tmp_path):
     save(tmp_path / "model.pt", wm, ac, c)
     man, blob = pack(tmp_path / "model.pt")
     (tmp_path / "m.json").write_text(json.dumps(man)), (tmp_path / "w.bin").write_bytes(blob)
-    h, z = torch.randn(1, 64).tanh(), torch.eye(16)[torch.randint(0, 16, (1, 16))].flatten(1)
+    h, z = torch.randn(1, c.deter).tanh(), torch.eye(c.classes)[torch.randint(0, c.classes, (1, c.cells * c.groups))].flatten(1)
     rgb = torch.randint(0, 256, (1, 32, 32, 3), dtype=torch.uint8)
     (tmp_path / "in.json").write_text(json.dumps(dict(h=h[0].tolist(), z=z[0].tolist(), a=2, rgb=rgb.flatten().tolist())))
     out = json.loads(subprocess.run(["node", "-e", JS, "./web/dreamforge.js", str(tmp_path)], capture_output=True, text=True, check=True).stdout)
     with torch.no_grad():
         nh = wm.recur(h, z, torch.tensor([2]))
         f = torch.cat([nh, z], -1)
-        want = dict(h=nh, prior=wm.logits(wm.prior(nh)).exp(), post=wm.logits(wm.post(torch.cat([nh, wm.embed(rgb)], -1))).exp(),
+        want = dict(h=nh, prior=wm.prior_logits(nh).exp(), post=wm.post_logits(nh, wm.embed(rgb)).exp(),
                     pi=ac.policy(f).probs, value=wm.twohot.mean(ac.critic(f)), reward=wm.twohot.mean(wm.reward(f)), cont=wm.cont(f).sigmoid())
         dec = wm.decode(f).clamp(0, 1).mul(255).flatten().numpy()
     for k, v in want.items():

@@ -1,0 +1,65 @@
+{
+ "dream-s0": {
+  "samples": 6643,
+  "latent": {
+   "ship x": 0.9909461869734552,
+   "lives": 0.9491689860892476,
+   "object x": 0.9625630646927195,
+   "object y": 0.9626919103417304,
+   "object horizontal velocity": 0.5410471319288015,
+   "object fall speed": 0.6455739714624669,
+   "object is a star": 0.794708272686381
+  },
+  "single_frame": {
+   "ship x": 0.9996683409393642,
+   "lives": 0.9999999501510305,
+   "object x": 0.9997687607898595,
+   "object y": 0.9995965470111163,
+   "object horizontal velocity": -0.6788309167425053,
+   "object fall speed": -0.07460700530052145,
+   "object is a star": 0.9961481244374126
+  }
+ },
+ "dream-s1": {
+  "samples": 7049,
+  "latent": {
+   "ship x": 0.9825639975530636,
+   "lives": 0.9431028868549906,
+   "object x": 0.960685964190427,
+   "object y": 0.9708567254379347,
+   "object horizontal velocity": 0.497532801593634,
+   "object fall speed": 0.6081565987403263,
+   "object is a star": 0.8275479956747147
+  },
+  "single_frame": {
+   "ship x": 0.9998538333637474,
+   "lives": 0.9999999630132809,
+   "object x": 0.9999792561408694,
+   "object y": 0.9999840766716567,
+   "object horizontal velocity": -0.5523211969691635,
+   "object fall speed": -0.07420442308270458,
+   "object is a star": 0.9985962508714329
+  }
+ },
+ "dream-s2": {
+  "samples": 6815,
+  "latent": {
+   "ship x": 0.9877719415117813,
+   "lives": 0.957738806859079,
+   "object x": 0.9532646968802735,
+   "object y": 0.9712071803047903,
+   "object horizontal velocity": 0.5076087757397005,
+   "object fall speed": 0.6557318339034629,
+   "object is a star": 0.8132634703227426
+  },
+  "single_frame": {
+   "ship x": 0.9999214845925287,
+   "lives": 0.9999999661853343,
+   "object x": 0.999957413952881,
+   "object y": 0.9993306751540637,
+   "object horizontal velocity": -0.482528804716859,
+   "object fall speed": -0.03351431513907266,
+   "object is a star": 0.9927367557990298
+  }
+ }
+}

@@ -1,9 +1,10 @@
-"""Evaluate trained runs on held-out seeds and write results/. Usage: python -m dreamforge.analyze scores|openloop|probes|figures"""
+"""Evaluate trained runs on held-out seeds and write results/. Usage: python -m dreamforge.analyze scores|openloop|dreams|probes|figures"""
 import json, sys
 from pathlib import Path
 import numpy as np
 import torch
-from .env import SIZE, Starfall, heuristic
+from .env import METEOR, STAR, Starfall, heuristic
+from .joint_prior import load_joint
 from .ppo import Net, Stack
 from .train import DreamPolicy, evaluate, load
 
@@ -83,6 +84,35 @@ def openloop(ctx=20, horizon=40, n=256):
     write("openloop", res)
 
 
+def count_objects(img):
+    """Average number of star- or meteor-coloured 9-pixel sprites per frame."""
+    hit = sum(((img - torch.tensor(c.astype("f4")) / 255).square().sum(-1) < 0.2).float() for c in (STAR, METEOR))
+    return (hit.sum((-1, -2)) / 9).mean().item()
+
+
+@torch.no_grad()
+def dreams(ctx=20, horizon=50, n=128):
+    """Do long dreams stay populated? Compares independent and staged sampling."""
+    res = {}
+    for run in sorted(RUNS.glob("dream-s?")):
+        torch.manual_seed(0)
+        wm, d = rollout(run, ctx + horizon, n, 20_000)
+        ok = ~d["first"][1:].any(0)
+        real, act = torch.from_numpy(d["obs"][:, ok]).float() / 255, torch.from_numpy(d["action"][:, ok])
+        out = dict(windows=int(ok.sum()), real=[count_objects(real[t]) for t in range(ctx, ctx + horizon)])
+        j = load_joint(run, wm.c)
+        for name, step in (("independent", wm.imagine_step), ("staged", lambda *s: j.imagine_step(wm, *s))):
+            h, z = (torch.from_numpy(d[k][ctx - 1, ok]) for k in "hz")
+            cnt, err = [], []
+            for t in range(ctx, ctx + horizon):
+                h, z = step(h, z, act[t])
+                img = wm.decode(torch.cat([h, z], -1))
+                cnt.append(count_objects(img)), err.append((img - real[t]).square().sum((-1, -2, -3)).mean().item())
+            out[name], out[name + "_error"] = cnt, err
+        res[run.name] = out
+    write("dreams", res)
+
+
 def ridge_r2(X, Y, group, lam=10.0):
     """Closed-form ridge probe, split by environment so no trajectory is in both halves."""
     tr = group % 2 == 0
@@ -109,8 +139,7 @@ def probes(n=128, steps=300):
         Y = np.stack([d["ship"][one], d["lives"][one]] + [pick(k) for k in ("x", "y", "dx", "vy", "star")], 1).astype(float)[moved]
         G = g[one][moved]
         latent = np.concatenate([d["h"], d["z"]], -1)[one][moved].astype(float)
-        pix = d["obs"][one][moved].reshape(len(G), -1)[:, :].astype(float) / 255
-        pix = pix @ np.random.default_rng(0).normal(size=(pix.shape[1], 512)) / 512 ** 0.5  # same width as the latent
+        pix = d["obs"][one][moved].reshape(len(G), -1).astype(float) / 255
         names = ["ship x", "lives", "object x", "object y", "object horizontal velocity", "object fall speed", "object is a star"]
         res[run.name] = dict(samples=len(G), latent=dict(zip(names, ridge_r2(latent, Y, G))),
                              single_frame=dict(zip(names, ridge_r2(pix, Y, G))))

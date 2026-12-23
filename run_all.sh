@@ -16,6 +16,6 @@ case "${1:-all}" in
   ppo) batch ppo ppo ;;
   dream) batch train dream ;;
   nomem) batch train nomem --no-memory ;;
-  ppo-long) batch ppo ppo-long --frames 300000 --eval-every 20000 ;;
+  ppo-long) batch ppo ppo-long --frames 1000000 --eval-every 50000 ;;
   all) for x in ppo dream ppo-long nomem; do "$0" $x; done ;;
 esac

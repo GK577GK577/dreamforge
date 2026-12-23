@@ -97,7 +97,28 @@
       return this.probs(this.gconv('post.1', this.block('post.0', cat(h, x))));
     }
     observe(s, a, rgb) { const h = this.recur(s, a); return { h, z: this.sample(this.posterior(h, rgb)) }; }
-    imagine(s, a) { const h = this.recur(s, a); return { h, z: this.sample(this.prior(h)) }; }
+    // Dream in stages: each pass fixes a random subset of the variables, seeing those already fixed.
+    // Mirrors dreamforge/joint_prior.py; without it, long dreams stop inventing new objects.
+    jointLogits(base, h, z, known) {
+      const N = this.N, G = this.c.groups, K = this.c.classes, x = new Float32Array((this.zd + G) * N);
+      for (let i = 0; i < N; i++) for (let g = 0; g < G; g++) if (known[i * G + g]) { x[(this.zd + g) * N + i] = 1; for (let k = 0; k < K; k++) x[(g * K + k) * N + i] = z[(i * G + g) * K + k]; }
+      let y = this.block('joint.a', cat(h, x)); const C = y.length / N, top = new Float32Array(C).fill(-Infinity);
+      for (let c = 0; c < C; c++) for (let i = 0; i < N; i++) top[c] = Math.max(top[c], y[c * N + i]);
+      const ctx = this.linear('joint.context', top); for (let c = 0; c < C; c++) for (let i = 0; i < N; i++) y[c * N + i] += ctx[c];
+      y = this.gconv('joint.out', this.block('joint.b', y)); for (let i = 0; i < y.length; i++) y[i] += base[i];
+      return this.probs(y);
+    }
+    imagine(s, a, passes = 8) {
+      const h = this.recur(s, a); if (!this.w['joint.out.weight']) return { h, z: this.sample(this.prior(h)) };
+      const M = this.N * this.c.groups, K = this.c.classes, z = new Float32Array(this.stoch), known = new Uint8Array(M), order = Array.from({ length: M }, (_, i) => i);
+      for (let i = M - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+      const base = this.gconv('prior.1', this.block('prior.0', h));
+      for (let p = 0; p < passes; p++) {
+        const draw = this.sample(this.jointLogits(base, h, z, known));
+        for (const m of order.slice(Math.floor(M * p / passes), Math.floor(M * (p + 1) / passes))) { known[m] = 1; z.set(draw.subarray(m * K, m * K + K), m * K); }
+      }
+      return { h, z };
+    }
     decode(f) {
       let x = silu(this.gconv('dec.0', f)); x = silu(this.conv('dec.2', x, 8, 1)); x = this.conv('dec.4', x, 16, 1);
       const o = new Uint8ClampedArray(3072); for (let i = 0; i < 1024; i++) for (let c = 0; c < 3; c++) o[i * 3 + c] = (x[c * 1024 + i] + 0.5) * 255;

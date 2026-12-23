@@ -2,6 +2,7 @@ from dataclasses import replace
 import numpy as np
 import torch
 from dreamforge.env import LIFE, METEOR, SHIP_Y, STAR, Starfall, heuristic
+from dreamforge.joint_prior import JointPrior
 from dreamforge.model import ActorCritic, Config, TwoHot, WorldModel, lambda_returns
 from dreamforge.replay import Replay
 from dreamforge.train import evaluate
@@ -114,3 +115,12 @@ def test_first_flag_erases_history():
     a = wm.observe_step(*wm.initial(2), torch.zeros(2, dtype=torch.long), emb, first)
     b = wm.observe_step(torch.randn(2, SMALL.deter), torch.randn(2, SMALL.stoch), torch.ones(2, dtype=torch.long), emb, first)
     assert torch.allclose(a[0], b[0]) and torch.allclose(a[2], b[2])
+
+
+def test_staged_sampler_starts_as_the_original_prior_and_samples_validly():
+    wm, j = WorldModel(SMALL), JointPrior(SMALL, width=8, passes=4)
+    h, m = torch.randn(3, SMALL.deter), SMALL.cells * SMALL.groups
+    z = torch.zeros(3, m, SMALL.classes)
+    assert torch.allclose(j(wm, h, z, torch.zeros(3, m, dtype=torch.bool)), wm.prior_logits(h), atol=1e-6)
+    out = j.sample(wm, h).reshape(3, m, -1)
+    assert torch.allclose(out.sum(-1), torch.ones(3, m)) and out.max() == 1  # every variable set exactly once

@@ -35,21 +35,29 @@ button:focus-visible{outline:3px solid var(--day);outline-offset:3px}
 #mind div{font-size:14px}#mind b{display:block;height:8px;border-radius:4px;background:#34366f;margin-top:6px;overflow:hidden}
 #mind i{display:block;height:100%;background:#a9abff;width:0}
 @media(max-width:520px){#mind{grid-template-columns:repeat(2,minmax(0,1fr))}.side p{font-size:14px}}
-/*RESULTSCSS*/
+#res{background:#fff;color:#17172e}
+#res .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:clamp(28px,5vw,64px)}
+.bar{display:grid;grid-template-columns:minmax(0,11em) minmax(0,1fr) 3em;gap:12px;align-items:center;margin:10px 0}
+.bar b{display:block;height:28px;border-radius:4px;background:#b9bad6;min-width:3px}.bar.me b{background:#4a4ce0}.bar.me{font-weight:700}
+svg{display:block;width:100%;height:240px;overflow:visible}svg text{font:14px "Familjen Grotesk",sans-serif;fill:#17172e}
+.fine{font-size:14px;color:#4b4b66}
 </style></head><body>
 <header class="pad"><h1>A neural network that dreams a video game</h1>
 <p>It watched an arcade game as raw pixels, built its own simulator of it, and learned to play inside that simulator. Close its eyes and the right-hand screen is pure imagination: no game code is running there.</p></header>
 <main>
 <div id="stage">
 <section class="side" id="real"><h2>The real game</h2><div class="screen"><canvas id="cr" width="32" height="32" aria-label="Real game screen"></canvas><div class="veil" id="vr" hidden></div></div><div class="score" id="sr">0</div><p>Ordinary game code. Catch yellow, dodge red.</p></section>
-<section class="side" id="dream"><h2>The network's mind</h2><div class="screen"><canvas id="cd" width="32" height="32" aria-label="Screen imagined by the network"></canvas><div class="veil" id="vd" hidden></div></div><div class="score" id="sd">0</div><p id="note"></p></section>
+<section class="side" id="dream"><h2>Its dream</h2><div class="screen"><canvas id="cd" width="32" height="32" aria-label="Screen imagined by the network"></canvas><div class="veil" id="vd" hidden></div></div><div class="score" id="sd">0</div><p id="note"></p></section>
 </div>
 <div id="panel">
 <button id="eyes"></button><button id="agent" aria-pressed="true">Agent steers</button><button id="you" aria-pressed="false">I steer</button><button id="again">Restart</button>
 <div id="pad"><button id="left" aria-label="Move left">←</button><button id="right" aria-label="Move right">→</button></div>
 <div id="mind"><div>Wants left<b><i id="m1"></i></b></div><div>Wants to stay<b><i id="m0"></i></b></div><div>Wants right<b><i id="m2"></i></b></div><div>Expected score ahead <span id="mvt"></span><b><i id="mv"></i></b></div></div>
 </div>
-<!--RESULTS-->
+<section id="res" class="pad"><div class="cols">
+<div><h2>It plays well after practising only in dreams</h2><p>Average score over 256 unseen games per run, three runs per method. Learned agents marked 60k saw 60,000 real frames.</p><div id="bars"></div><p class="fine" id="spread"></p></div>
+<div><h2>Its dreams keep inventing new objects</h2><p>Objects on screen after its eyes close, averaged over three runs.</p><svg id="err" role="img" aria-label="Line chart of objects on screen against steps imagined"></svg><p class="fine">The first version chose each part of a dreamed frame independently, so new objects almost never formed. This demo chooses them in eight stages, each seeing the last. Dreams stay full, but since new arrivals are random they soon differ from the real game.</p></div>
+</div></section>
 </main>
 <script>/*ENGINE*/</script>
 <script>{
@@ -84,5 +92,12 @@ addEventListener('keydown',e=>{const k=key[e.key];if(k){if(!mine){mine=true;ui()
 addEventListener('keyup',e=>{if(key[e.key]===held)held=0});
 for(const[i,k]of[['left',1],['right',2]]){$(i).onpointerdown=()=>held=k;for(const e of['pointerup','pointerleave','pointercancel'])$(i).addEventListener(e,()=>held=0)}
 ui();start();setInterval(()=>{if(!document.hidden)tick()},90);
-/*RESULTSJS*/
+const R=/*RESULTS*/null,S=R.scores,names=[['heuristic (reads true state)','Hand-written, reads game state'],['dream','DreamForge, 60k'],['ppo-long','PPO, 1 million'],['nomem','No memory, 60k'],['ppo','PPO, 60k'],['random','Random']];
+const rows=names.filter(n=>S[n[0]]).sort((a,b)=>S[b[0]].mean-S[a[0]].mean),top=Math.max(...rows.map(r=>S[r[0]].mean));
+$('bars').innerHTML=rows.map(([k,n])=>`<div class="bar${k==='dream'?' me':''}"><span>${n}</span><b style="width:${Math.max(0,S[k].mean/top*100)}%"></b><span>${S[k].mean.toFixed(1)}</span></div>`).join('');
+$('spread').textContent='DreamForge runs scored '+S.dream.seeds.map(v=>v.toFixed(1)).join(', ')+'.';
+const L=[['real','Real game','#c2410c',-12],['staged','Dream, in stages','#4a4ce0',24],['independent','Dream, independent','#6b6c8c',-12]].map(([k,n,c,o])=>{const v=Object.values(R.dreams).map(q=>q[k]);return{n,c,o,y:v[0].map((_,i)=>v.reduce((a,q)=>a+q[i],0)/v.length)}});
+const chart=()=>{const W=$('err').clientWidth,H=240,l=22,b=40,m=3,X=i=>l+(W-l-4)*i/49,Y=v=>H-b-(H-b-8)*v/m;
+$('err').innerHTML=[0,1,2,3].map(v=>`<line x1="${l}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="#d9d9e6"/><text x="0" y="${Y(v)+5}">${v}</text>`).join('')+[1,10,20,30,40,50].map(t=>`<text x="${X(t-1)}" y="${H-20}" text-anchor="${t===50?'end':'middle'}">${t}</text>`).join('')+`<text x="${W}" y="${H-2}" text-anchor="end">steps imagined</text>`+L.map(q=>`<polyline fill="none" stroke="${q.c}" stroke-width="3" points="${q.y.map((v,i)=>X(i)+','+Y(v)).join(' ')}"/><text x="${W}" y="${Y(q.y[49])+q.o}" text-anchor="end" style="fill:${q.c};font-weight:700">${q.n}</text>`).join('')};
+const ro=new ResizeObserver(chart);ro.observe($('err'));
 }</script></body></html>

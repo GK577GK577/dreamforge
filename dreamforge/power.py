@@ -23,3 +23,38 @@ def wait_for_power(minimum=15, poll=30):
         time.sleep(poll)
         waited += poll
     return waited
+
+
+def idle_seconds():
+    class Info(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_uint), ("tick", ctypes.c_uint)]
+    i = Info(ctypes.sizeof(Info))
+    ctypes.windll.user32.GetLastInputInfo(ctypes.byref(i))
+    return ((ctypes.windll.kernel32.GetTickCount() - i.tick) & 0xFFFFFFFF) / 1000
+
+
+def hold_awake(hours):
+    """Keep the display on, and so the machine awake, while on mains power. Laptops with Modern
+    Standby suspend programs soon after the screen turns off. The request belongs to this process
+    and disappears with it; no system setting changes. A closed lid still sleeps."""
+    CONTINUOUS, SYSTEM, DISPLAY = 0x80000000, 1, 2
+    end = last = time.time()
+    end += hours * 3600
+    peak = 0
+    while time.time() < end:
+        b = battery()
+        flags = CONTINUOUS | (SYSTEM | DISPLAY if b is None or b[0] else 0)
+        if not ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(flags)):
+            print("Windows refused the keep-awake request", flush=True)
+        time.sleep(20)
+        now = time.time()
+        if now - last > 90:
+            print(f"{time.ctime(last)}: machine slept for {(now - last) / 60:.0f} min", flush=True)
+        if idle_seconds() > peak + 300:
+            peak = idle_seconds()
+            print(f"{time.ctime()}: awake after {peak / 60:.0f} min without input", flush=True)
+        last = now
+
+
+if __name__ == "__main__":
+    hold_awake(float(sys.argv[1]))

@@ -8,7 +8,7 @@
 
 ## Try it
 
-Open [`web/dist/index.html`](web/dist/index.html) in a browser. Nothing to install: the network runs in about 150 lines of plain JavaScript, tested against PyTorch. Close the network's eyes and watch it imagine, or steer the dream yourself with the arrow keys.
+**[Play it in your browser](https://gk577gk577.github.io/dreamforge/web/dist/)**, or open `web/dist/index.html` from a local copy. Nothing to install: the network runs in about 150 lines of plain JavaScript, tested against PyTorch. Close the network's eyes and watch it imagine, or steer the dream yourself with the arrow keys.
 
 ## Results
 

@@ -18,10 +18,11 @@ Average score over 256 unseen games per run, three training seeds per method.
 |---|---|---|---|
 | Hand-written policy that reads the game's internal state | - | 12.8 | - |
 | **DreamForge** | **60,000** | **9.7** | 10.6, 8.1, 10.4 |
+| PPO, four stacked frames | 1,000,000 | 10.2 | 10.9, 9.3, 10.5 |
 | PPO, four stacked frames | 60,000 | 0.0 | 0.3, -0.1, -0.1 |
 | Random | - | 0.1 | - |
 
-<!-- PENDING: ppo-long and nomem rows -->
+**DreamForge reaches PPO-level play from about 14 times fewer real frames.** PPO's three-seed average first passed 9.7 at roughly 850,000 frames (periodic 32-game checks). With a full million frames PPO ends slightly ahead, and the gap is well within the variation between seeds. The saving is in real experience, not computation: PPO's million frames took about 30 minutes to train, DreamForge about 3 hours.
 
 ![Learning curves](results/learning_curves.png)
 
@@ -64,7 +65,7 @@ One frame cannot show velocity, so the network must be integrating motion over t
 - One small game that I designed. This says nothing yet about Atari or 3D environments.
 - PPO uses standard settings and was not tuned; DreamForge was developed on this game.
 - Development used extra runs beyond the 60,000 frames reported per final run.
-- With three seeds the 95% interval on the mean is wide (9.7 ± 3.5). One seed took 42,000 frames to start improving.
+- With three seeds the 95% interval on the mean is wide (9.7 ± 3.5, against 10.2 ± 2.1 for long PPO). One seed took 42,000 frames to start improving.
 - Staged sampling raises pixel error, since invented objects do not match the real random ones.
 
 ## Reproduce

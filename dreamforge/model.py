@@ -33,7 +33,7 @@ class Config:
     overshoot: int = 4  # length of the dreamed rollouts the world model itself is graded on (0 disables)
     over_starts: int = 64
     over_scale: float = 10.0  # weight of reward and termination accuracy inside those rollouts
-    memory: bool = True  # ablation: False removes the recurrent state
+    memory: bool = True  # ablation: False leaves only the current and previous frame (see WorldModel.carry)
 
     @property
     def cells(self):
@@ -161,8 +161,13 @@ class WorldModel(nn.Module):
         hard = F.one_hot((logits + g).argmax(-1), p.shape[-1]).float()
         return (hard + p - p.detach()).flatten(-2)
 
+    def carry(self, h):
+        """The ablation drops h wherever it would pass information on. The previous latent z still
+        reaches the next step, so prediction stays possible, but z then describes one frame only."""
+        return h if self.c.memory else torch.zeros_like(h)
+
     def recur(self, h, z, action):
-        g = self.c.grid
+        h, g = self.carry(h), self.c.grid
         a = F.one_hot(action, ACTIONS).float()[..., None, None].expand(-1, -1, g, g)
         x = self.inp(torch.cat([to_grid(self.c, torch.cat([h, z], -1)), a], 1))
         x = x + self.context(x.amax((-1, -2)))[..., None, None]
@@ -175,6 +180,7 @@ class WorldModel(nn.Module):
         return self.logits(self.prior(h.unflatten(-1, (-1, self.c.grid, self.c.grid))))
 
     def post_logits(self, h, emb):
+        h = self.carry(h)
         return self.logits(self.post(torch.cat([h.unflatten(-1, (-1, self.c.grid, self.c.grid)), emb], 1)))
 
     def embed(self, obs):
@@ -184,8 +190,6 @@ class WorldModel(nn.Module):
     def observe_step(self, h, z, action, emb, first):
         keep = (~first).float().unsqueeze(-1)
         h, z, action = h * keep, z * keep, action * (~first)
-        if not self.c.memory:
-            h, z = torch.zeros_like(h), torch.zeros_like(z)
         h = self.recur(h, z, action)
         post = self.post_logits(h, emb)
         return h, self.sample(post), post

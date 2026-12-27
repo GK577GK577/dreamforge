@@ -18,11 +18,14 @@ Average score over 256 unseen games per run, three training seeds per method.
 |---|---|---|---|
 | Hand-written policy that reads the game's internal state | - | 12.8 | - |
 | **DreamForge** | **60,000** | **9.7** | 10.6, 8.1, 10.4 |
+| DreamForge without long-term memory (sees two frames) | 60,000 | 3.5 | 0.6, 4.9, 5.0 |
 | PPO, four stacked frames | 1,000,000 | 10.2 | 10.9, 9.3, 10.5 |
 | PPO, four stacked frames | 60,000 | 0.0 | 0.3, -0.1, -0.1 |
 | Random | - | 0.1 | - |
 
 **DreamForge reaches PPO-level play from about 14 times fewer real frames.** PPO's three-seed average first passed 9.7 at roughly 850,000 frames (periodic 32-game checks). With a full million frames PPO ends slightly ahead, and the gap is well within the variation between seeds. The saving is in real experience, not computation: PPO's million frames took about 30 minutes to train, DreamForge about 3 hours.
+
+**Memory matters.** The same system limited to the current and previous frame scored 3.5, and its best seed (5.0) fell short of the full model's worst (8.1). Two of its three seeds were still improving at 60,000 frames, so this shows slower learning, not a proven ceiling.
 
 ![Learning curves](results/learning_curves.png)
 
@@ -66,20 +69,21 @@ One frame cannot show velocity, so the network must be integrating motion over t
 - PPO uses standard settings and was not tuned; DreamForge was developed on this game.
 - Development used extra runs beyond the 60,000 frames reported per final run.
 - With three seeds the 95% interval on the mean is wide (9.7 ± 3.5, against 10.2 ± 2.1 for long PPO). One seed took 42,000 frames to start improving.
+- The memory comparison is also three seeds, and its interval is wider still (3.5 ± 6.3). My first version of it was invalid: it hid the previous state from the simulator as well, so I fixed it, added a test and reran it.
 - Staged sampling raises pixel error, since invented objects do not match the real random ones.
 
 ## Reproduce
 
 ```bash
 python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # Windows paths
-.venv/Scripts/python -m pytest            # 14 tests; the browser parity test needs Node
+.venv/Scripts/python -m pytest            # 15 tests; the browser parity test needs Node
 ./run_all.sh dream                        # three seeds, about 3 hours on a 6-core laptop, resumable
 .venv/Scripts/python -m dreamforge.joint_prior runs/dream-s2
 .venv/Scripts/python -m dreamforge.analyze scores    # then openloop, dreams, probes, figures
 .venv/Scripts/python -m dreamforge.export runs/dream-s2
 ```
 
-The demo uses the median-scoring seed, not the best one. Tests cover the game rules, replay boundaries, lambda-returns, gradient isolation between agent and simulator, exact resume (single-threaded), and JavaScript/PyTorch agreement.
+The demo uses the median-scoring seed, not the best one. Tests cover the game rules, replay boundaries, lambda-returns, what the memory comparison can see, gradient isolation between agent and simulator, exact resume (single-threaded), and JavaScript/PyTorch agreement.
 
 | File | Contents |
 |---|---|

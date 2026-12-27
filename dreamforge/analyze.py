@@ -152,7 +152,7 @@ def figures():
     import matplotlib.pyplot as plt
     plt.rcParams.update({"axes.spines.top": False, "axes.spines.right": False, "font.size": 10, "figure.dpi": 150})
     sc = json.loads((OUT / "scores.json").read_text())
-    C = {"dream": ("#2563eb", "DreamForge"), "nomem": ("#d97706", "No memory (ablation)"), "ppo": ("#6b7280", "PPO")}
+    C = {"dream": ("#2563eb", "DreamForge"), "nomem": ("#d97706", "DreamForge, two frames only"), "ppo": ("#6b7280", "PPO")}
     fig, ax = plt.subplots(figsize=(6.4, 3.8))
     for g, (col, lab) in C.items():
         L = [[json.loads(l) for l in open(r / "log.jsonl")] for r in sorted(RUNS.glob(f"{g}-s?"))]
@@ -166,7 +166,7 @@ def figures():
         ax.axhline(sc[n]["mean"], color="#111", ls=":", lw=1)
         ax.text(1, sc[n]["mean"] + 0.25, lab, fontsize=8)
     ax.set(xlabel="Real game frames (thousands)", ylabel="Score per episode")
-    ax.legend(frameon=False, fontsize=8)
+    ax.legend(frameon=False, fontsize=8, loc="upper left", bbox_to_anchor=(0.02, 0.93))
     fig.tight_layout(), fig.savefig(OUT / "learning_curves.png")
 
     o = json.loads((OUT / "openloop.json").read_text())

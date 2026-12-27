@@ -117,6 +117,23 @@ def test_first_flag_erases_history():
     assert torch.allclose(a[0], b[0]) and torch.allclose(a[2], b[2])
 
 
+def test_ablation_sees_exactly_two_frames():
+    def last_state(memory, change):
+        torch.manual_seed(0)
+        wm, b = WorldModel(replace(SMALL, memory=memory)).eval(), batch(5, 2)
+        if change is not None:
+            b["obs"][change] = 255 - b["obs"][change]
+        torch.manual_seed(1)
+        h, z = wm.initial(2)
+        for t in range(5):
+            h, z, post = wm.observe_step(h, z, b["action"][t], wm.embed(b["obs"][t]), b["first"][t])
+        return torch.cat([h, post.flatten(1)], -1)
+
+    for change, seen_with, seen_without in ((2, True, False), (3, True, True), (4, True, True)):
+        assert torch.equal(last_state(True, None), last_state(True, change)) != seen_with
+        assert torch.equal(last_state(False, None), last_state(False, change)) != seen_without
+
+
 def test_staged_sampler_starts_as_the_original_prior_and_samples_validly():
     wm, j = WorldModel(SMALL), JointPrior(SMALL, width=8, passes=4)
     h, m = torch.randn(3, SMALL.deter), SMALL.cells * SMALL.groups

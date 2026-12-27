@@ -92,5 +92,3 @@ The demo uses the median-scoring seed, not the best one. Tests cover the game ru
 | `dreamforge/train.py`, `ppo.py` | Training loop and baseline |
 | `dreamforge/analyze.py` | Every number and figure above |
 | `web/dreamforge.js` | Browser inference |
-
-Built with AI assistance (Claude Code).
